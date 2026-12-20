@@ -1,16 +1,43 @@
 #!/usr/bin/env python3
-"""DEC ↔ HEX — локальный конвертер целых чисел на Python/Tkinter."""
+"""DEC ↔ HEX — локальный веб-конвертер целых чисел (только стандартная библиотека).
+
+Сервер поднимается на localhost и отдаёт полноценный интерфейс в браузере:
+  · одно число (живой перевод, копирование, сохранение в историю);
+  · пакетный перевод (по числу в строке, комментарии после #);
+  · история последних 200 операций.
+
+Запуск:
+    python dec_hex_converter.py                 # http://127.0.0.1:8000
+    python dec_hex_converter.py --port 8080     # другой порт
+    python dec_hex_converter.py --no-browser    # не открывать браузер
+    python dec_hex_converter.py 255             # быстрый перевод в консоли
+    python dec_hex_converter.py FF --to-dec     # HEX → DEC в консоли
+"""
 
 from __future__ import annotations
 
 import argparse
+import ctypes
+import json
+import os
 import re
-import tkinter as tk
+import sys
+import threading
+import time
+import webbrowser
 from datetime import datetime
-from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8000
+HISTORY_LIMIT = 200
 
 
+# --------------------------------------------------------------------------- #
+#  Преобразование чисел
+# --------------------------------------------------------------------------- #
 def dec_to_hex(value: int, uppercase: bool = True, prefix: bool = False) -> str:
     sign = "-" if value < 0 else ""
     digits = format(abs(value), "X" if uppercase else "x")
@@ -34,175 +61,794 @@ def parse_dec(text: str) -> int:
     return int(cleaned, 10)
 
 
-class ConverterApp(tk.Tk):
-    def __init__(self) -> None:
-        super().__init__()
-        self.title("DEC ↔ HEX Converter")
-        self.geometry("760x570")
-        self.minsize(650, 480)
-        self.uppercase = tk.BooleanVar(value=True)
-        self.prefix = tk.BooleanVar(value=False)
-        self.history: list[str] = []
-        self._build_ui()
+def convert_one(text: str, direction: str = "dec",
+                uppercase: bool = True, prefix: bool = False) -> str:
+    """direction: "dec" — DEC→HEX, "hex" — HEX→DEC."""
+    if direction == "hex":
+        return str(hex_to_dec(text))
+    return dec_to_hex(parse_dec(text), uppercase=uppercase, prefix=prefix)
 
-    def _build_ui(self) -> None:
-        style = ttk.Style(self)
-        if "vista" in style.theme_names():
-            style.theme_use("vista")
-        style.configure("Title.TLabel", font=("Segoe UI", 18, "bold"))
-        style.configure("Result.TLabel", font=("Consolas", 16, "bold"), foreground="#1769aa")
 
-        root = ttk.Frame(self, padding=18)
-        root.pack(fill="both", expand=True)
-        ttk.Label(root, text="DEC ↔ HEX Converter", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(root, text="Перевод целых чисел без сторонних библиотек").pack(anchor="w", pady=(2, 14))
+def convert_batch(text: str, direction: str = "dec",
+                  uppercase: bool = True, prefix: bool = False) -> list[dict]:
+    """Переводит по одному числу в строке, пропуская пустые строки и #-комментарии."""
+    results: list[dict] = []
+    for number, line in enumerate(text.splitlines(), 1):
+        source = line.split("#", 1)[0].strip()
+        if not source:
+            continue
+        try:
+            results.append({
+                "line": number,
+                "source": source,
+                "result": convert_one(source, direction, uppercase, prefix),
+                "error": None,
+            })
+        except ValueError as exc:
+            results.append({
+                "line": number,
+                "source": source,
+                "result": None,
+                "error": str(exc),
+            })
+    return results
 
-        notebook = ttk.Notebook(root)
-        notebook.pack(fill="both", expand=True)
-        single = ttk.Frame(notebook, padding=16)
-        batch = ttk.Frame(notebook, padding=16)
-        history = ttk.Frame(notebook, padding=16)
-        notebook.add(single, text="Одно число")
-        notebook.add(batch, text="Пакетный перевод")
-        notebook.add(history, text="История")
 
-        self.mode = ttk.Combobox(single, values=["DEC → HEX", "HEX → DEC"], state="readonly", width=20)
-        self.mode.current(0)
-        self.mode.pack(anchor="w")
-        self.mode.bind("<<ComboboxSelected>>", lambda _e: self.convert_single())
-        ttk.Label(single, text="Введите число:").pack(anchor="w", pady=(18, 5))
-        self.single_input = ttk.Entry(single, font=("Consolas", 14))
-        self.single_input.pack(fill="x", ipady=5)
-        self.single_input.bind("<KeyRelease>", lambda _e: self.convert_single())
-        self.single_input.bind("<Return>", lambda _e: self.convert_single(save=True))
+# --------------------------------------------------------------------------- #
+#  История (в памяти процесса, общая для всех вкладок браузера)
+# --------------------------------------------------------------------------- #
+class History:
+    def __init__(self, limit: int = HISTORY_LIMIT) -> None:
+        self._items: list[str] = []
+        self._limit = limit
+        self._lock = threading.Lock()
 
-        options = ttk.Frame(single)
-        options.pack(fill="x", pady=12)
-        ttk.Checkbutton(options, text="A–F заглавные", variable=self.uppercase, command=self.convert_single).pack(side="left")
-        ttk.Checkbutton(options, text="Префикс 0x", variable=self.prefix, command=self.convert_single).pack(side="left", padx=16)
-        ttk.Label(single, text="Результат:").pack(anchor="w")
-        self.single_result = ttk.Label(single, text="—", style="Result.TLabel", wraplength=620)
-        self.single_result.pack(anchor="w", pady=(6, 12))
-        self.single_status = ttk.Label(single, foreground="#b3261e", wraplength=620)
-        self.single_status.pack(anchor="w")
-        buttons = ttk.Frame(single)
-        buttons.pack(fill="x", pady=18)
-        ttk.Button(buttons, text="Копировать", command=self.copy_result).pack(side="left")
-        ttk.Button(buttons, text="В историю", command=lambda: self.convert_single(save=True)).pack(side="left", padx=8)
-        ttk.Button(buttons, text="Очистить", command=self.clear_single).pack(side="left")
+    def add(self, entry: str) -> None:
+        stamped = f"{datetime.now():%H:%M:%S}   {entry}"
+        with self._lock:
+            self._items.insert(0, stamped)
+            del self._items[self._limit:]
 
-        ttk.Label(batch, text="По одному числу в строке. Комментарии после # пропускаются.").pack(anchor="w")
-        self.batch_mode = ttk.Combobox(batch, values=["DEC → HEX", "HEX → DEC"], state="readonly", width=20)
-        self.batch_mode.current(0)
-        self.batch_mode.pack(anchor="w", pady=10)
-        panes = ttk.Frame(batch)
-        panes.pack(fill="both", expand=True)
-        self.batch_input = tk.Text(panes, width=25, font=("Consolas", 11), undo=True)
-        self.batch_output = tk.Text(panes, width=25, font=("Consolas", 11), state="disabled")
-        self.batch_input.pack(side="left", fill="both", expand=True, padx=(0, 5))
-        self.batch_output.pack(side="left", fill="both", expand=True, padx=(5, 0))
-        batch_buttons = ttk.Frame(batch)
-        batch_buttons.pack(fill="x", pady=10)
-        ttk.Button(batch_buttons, text="Преобразовать", command=self.convert_batch).pack(side="left")
-        ttk.Button(batch_buttons, text="Сохранить результат", command=self.save_batch).pack(side="left", padx=8)
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
 
-        self.history_text = tk.Text(history, font=("Consolas", 10), state="disabled")
-        self.history_text.pack(fill="both", expand=True)
-        history_buttons = ttk.Frame(history)
-        history_buttons.pack(fill="x", pady=(10, 0))
-        ttk.Button(history_buttons, text="Очистить историю", command=self.clear_history).pack(side="left")
-        self.single_input.focus_set()
+    def snapshot(self) -> list[str]:
+        with self._lock:
+            return list(self._items)
 
-    def convert_single(self, save: bool = False) -> None:
-        text = self.single_input.get().strip()
-        if not text:
-            self.single_result.config(text="—")
-            self.single_status.config(text="")
+
+HISTORY = History()
+
+
+# --------------------------------------------------------------------------- #
+#  HTML-интерфейс
+# --------------------------------------------------------------------------- #
+PAGE = r"""<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DEC ↔ HEX Converter</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --card: rgba(16, 24, 41, 0.88);
+    --line: #22304e;
+    --text: #e9eefb;
+    --muted: #8fa1c2;
+    --accent: #38bdf8;
+    --accent-2: #818cf8;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --err: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    padding: 32px 16px;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--text);
+    background:
+      radial-gradient(900px 520px at 12% -10%, rgba(56, 189, 248, 0.18), transparent 62%),
+      radial-gradient(760px 460px at 92% 0%, rgba(129, 140, 248, 0.16), transparent 62%),
+      var(--bg);
+  }
+  .mono { font-family: Consolas, "Cascadia Mono", "SF Mono", monospace; }
+  .app {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 28px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+  }
+  .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  h1 {
+    margin: 0;
+    font-size: 28px;
+    letter-spacing: 0.5px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .head h1 span { opacity: 0.7; }
+  .sub { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 7px 12px; border-radius: 999px;
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    background: rgba(52, 211, 153, 0.08);
+    color: var(--ok); font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .badge i {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--ok); box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.15);
+  }
+  .tabs { display: flex; gap: 8px; margin: 22px 0 18px; flex-wrap: wrap; }
+  .tab {
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--muted);
+    padding: 9px 16px;
+    border-radius: 999px;
+    font: inherit; font-size: 14px;
+    cursor: pointer;
+    transition: 0.15s ease;
+  }
+  .tab:hover { color: var(--text); border-color: #2f4066; }
+  .tab.active {
+    color: #06131f;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    border-color: transparent; font-weight: 600;
+  }
+  .panel { display: none; animation: rise 0.18s ease; }
+  .panel.active { display: block; }
+  @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .segmented {
+    display: inline-flex; padding: 4px; gap: 4px;
+    border: 1px solid var(--line); border-radius: 12px;
+    background: rgba(7, 11, 20, 0.6); margin-bottom: 18px;
+  }
+  .seg {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 8px 16px; border-radius: 9px;
+    font: inherit; font-size: 13px; cursor: pointer; transition: 0.15s ease;
+  }
+  .seg:hover { color: var(--text); }
+  .seg.active {
+    background: #1d2b48; color: var(--text); font-weight: 600;
+    box-shadow: inset 0 0 0 1px #31436b;
+  }
+  .field-label, .pane-label {
+    display: block; color: var(--muted); font-size: 12px;
+    text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px;
+  }
+  .input, textarea {
+    width: 100%;
+    padding: 14px 16px;
+    color: var(--text);
+    background: rgba(7, 11, 20, 0.72);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    font-size: 15px;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .input:focus, textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15);
+  }
+  .input.big { font-size: 22px; padding: 16px 18px; letter-spacing: 0.04em; }
+  textarea { resize: vertical; min-height: 220px; line-height: 1.55; }
+  .options { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; margin: 14px 0 18px; }
+  .check {
+    display: inline-flex; align-items: center; gap: 8px;
+    color: var(--muted); font-size: 14px; cursor: pointer; user-select: none;
+  }
+  .check input { width: 16px; height: 16px; accent-color: var(--accent); }
+  .hint { color: #62759a; font-size: 12px; }
+  .result-box {
+    border: 1px solid var(--line); border-radius: 14px;
+    padding: 16px 18px; background: rgba(7, 11, 20, 0.55);
+  }
+  .result-label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
+  .result {
+    margin-top: 6px;
+    font-size: clamp(26px, 6vw, 40px);
+    font-weight: 700;
+    color: var(--accent);
+    word-break: break-all;
+    min-height: 1.2em;
+    transition: color 0.15s ease;
+  }
+  .result.empty { color: #3c4b6c; }
+  .status { min-height: 22px; margin: 10px 0 4px; font-size: 13px; }
+  .status.ok { color: var(--ok); }
+  .status.warn { color: var(--warn); }
+  .status.error { color: var(--err); }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  .btn {
+    border: 1px solid var(--line);
+    background: #17233c;
+    color: var(--text);
+    padding: 11px 18px;
+    border-radius: 11px;
+    font: inherit; font-size: 14px;
+    cursor: pointer;
+    transition: 0.15s ease;
+  }
+  .btn:hover { border-color: #36486f; transform: translateY(-1px); }
+  .btn:active { transform: none; }
+  .btn.primary {
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    color: #06131f; border-color: transparent; font-weight: 700;
+  }
+  .btn.ghost { background: transparent; color: var(--muted); }
+  .note { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+  .note code {
+    background: rgba(56, 189, 248, 0.12); color: var(--accent);
+    padding: 2px 6px; border-radius: 6px; font-size: 12px;
+  }
+  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .pane { display: flex; flex-direction: column; }
+  #history-empty { color: #62759a; font-size: 14px; }
+  .history {
+    list-style: none; margin: 0 0 6px; padding: 0;
+    max-height: 380px; overflow: auto;
+    border: 1px solid var(--line); border-radius: 12px;
+  }
+  .history:empty { display: none; }
+  .history li {
+    padding: 10px 14px; font-size: 13px;
+    border-bottom: 1px solid rgba(34, 48, 78, 0.65);
+    color: #c8d5ed;
+  }
+  .history li:last-child { border-bottom: 0; }
+  .history li:nth-child(odd) { background: rgba(7, 11, 20, 0.35); }
+  .foot {
+    margin-top: 22px; padding-top: 14px;
+    border-top: 1px solid var(--line);
+    color: #5f7296; font-size: 12px;
+  }
+  @media (max-width: 640px) {
+    .app { padding: 20px; border-radius: 16px; }
+    .panes { grid-template-columns: 1fr; }
+    .head { flex-direction: column; }
+    h1 { font-size: 24px; }
+  }
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="head">
+    <div>
+      <h1>DEC <span>↔</span> HEX</h1>
+      <p class="sub">Перевод целых чисел · <span id="server-addr" class="mono"></span></p>
+    </div>
+    <span class="badge"><i></i> localhost</span>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="single" type="button">Одно число</button>
+    <button class="tab" data-tab="batch" type="button">Пакетный перевод</button>
+    <button class="tab" data-tab="history" type="button">История</button>
+  </nav>
+
+  <section class="panel active" id="single">
+    <div class="segmented" id="single-direction">
+      <button type="button" class="seg active" data-dir="dec">DEC → HEX</button>
+      <button type="button" class="seg" data-dir="hex">HEX → DEC</button>
+    </div>
+    <label class="field-label" for="single-input">Введите число</label>
+    <input id="single-input" class="mono input big" autocomplete="off" spellcheck="false"
+           placeholder="Например: 255 или -42">
+    <div class="options">
+      <label class="check"><input type="checkbox" id="opt-upper" checked><span>A–F заглавные</span></label>
+      <label class="check"><input type="checkbox" id="opt-prefix"><span>Префикс 0x</span></label>
+      <span class="hint">Enter — сохранить в историю</span>
+    </div>
+    <div class="result-box">
+      <span class="result-label">Результат</span>
+      <div id="single-result" class="result mono empty">—</div>
+    </div>
+    <div id="single-status" class="status"></div>
+    <div class="actions">
+      <button type="button" class="btn primary" id="btn-copy">Копировать</button>
+      <button type="button" class="btn" id="btn-save">В историю</button>
+      <button type="button" class="btn ghost" id="btn-clear">Очистить</button>
+    </div>
+  </section>
+
+  <section class="panel" id="batch">
+    <p class="note">По одному числу в строке. Всё после <code>#</code> — комментарий.
+      <span class="hint">Ctrl+Enter — преобразовать</span></p>
+    <div class="segmented" id="batch-direction">
+      <button type="button" class="seg active" data-dir="dec">DEC → HEX</button>
+      <button type="button" class="seg" data-dir="hex">HEX → DEC</button>
+    </div>
+    <div class="panes">
+      <div class="pane">
+        <span class="pane-label">Вход</span>
+        <textarea id="batch-input" class="mono" spellcheck="false"
+                  placeholder="255&#10;-42&#10;0x1F  # комментарий&#10;FF"></textarea>
+      </div>
+      <div class="pane">
+        <span class="pane-label">Результат</span>
+        <textarea id="batch-output" class="mono" readonly
+                  placeholder="Здесь появится результат"></textarea>
+      </div>
+    </div>
+    <div id="batch-status" class="status"></div>
+    <div class="actions">
+      <button type="button" class="btn primary" id="btn-convert-batch">Преобразовать</button>
+      <button type="button" class="btn" id="btn-download">Скачать .txt</button>
+    </div>
+  </section>
+
+  <section class="panel" id="history">
+    <p class="note">Хранится в памяти сервера: последние 200 записей, сбрасывается при остановке.</p>
+    <p id="history-empty">Пока пусто — переведите число и нажмите «В историю».</p>
+    <ul id="history-list" class="history mono"></ul>
+    <div class="actions">
+      <button type="button" class="btn ghost" id="btn-clear-history">Очистить историю</button>
+    </div>
+  </section>
+
+  <footer class="foot">Только стандартная библиотека Python · сервер слушает 127.0.0.1</footer>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+
+  const singleDir = $('single-direction');
+  const singleInput = $('single-input');
+  const singleStatus = $('single-status');
+  const batchDir = $('batch-direction');
+  const batchInput = $('batch-input');
+  const batchOutput = $('batch-output');
+  const batchStatus = $('batch-status');
+
+  const placeholders = {
+    dec: 'Например: 255 или -42',
+    hex: 'Например: FF, 0xFF или -2A'
+  };
+
+  let singleToken = 0;
+
+  async function api(path, payload) {
+    const options = payload === undefined ? {} : {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    };
+    const response = await fetch(path, options);
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    return response.json();
+  }
+
+  function setStatus(element, text, kind) {
+    element.textContent = text || '';
+    element.className = 'status' + (text ? ' ' + (kind || 'error') : '');
+  }
+
+  function setResult(text) {
+    const element = $('single-result');
+    element.textContent = text;
+    element.classList.toggle('empty', text === '—');
+  }
+
+  function direction(group) {
+    const active = group.querySelector('.seg.active');
+    return active ? active.dataset.dir : 'dec';
+  }
+
+  function wireSegmented(group, onChange) {
+    group.addEventListener('click', (event) => {
+      const button = event.target.closest('.seg');
+      if (!button || button.classList.contains('active')) return;
+      group.querySelectorAll('.seg').forEach((item) => {
+        item.classList.toggle('active', item === button);
+      });
+      onChange(button.dataset.dir);
+    });
+  }
+
+  async function convertSingle(save) {
+    const value = singleInput.value.trim();
+    const token = ++singleToken;
+    if (!value) {
+      setResult('—');
+      setStatus(singleStatus, '');
+      return;
+    }
+    try {
+      const data = await api('/api/convert', {
+        value,
+        direction: direction(singleDir),
+        uppercase: $('opt-upper').checked,
+        prefix: $('opt-prefix').checked,
+        save: Boolean(save)
+      });
+      if (token !== singleToken) return;
+      if (!data.ok) {
+        setResult('—');
+        setStatus(singleStatus, data.error, 'error');
+        return;
+      }
+      setResult(data.result);
+      setStatus(singleStatus, save ? 'Сохранено в историю' : '', save ? 'ok' : '');
+      if (save) refreshHistory();
+    } catch (error) {
+      if (token !== singleToken) return;
+      setStatus(singleStatus, 'Нет связи с сервером. Он ещё запущен?', 'error');
+    }
+  }
+
+  async function copyResult() {
+    const text = $('single-result').textContent;
+    if (!text || text === '—') return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (error) {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+    }
+    setStatus(singleStatus, 'Скопировано в буфер обмена', 'ok');
+  }
+
+  function clearSingle() {
+    singleInput.value = '';
+    setResult('—');
+    setStatus(singleStatus, '');
+    singleInput.focus();
+  }
+
+  async function convertBatch() {
+    const text = batchInput.value;
+    if (!text.trim()) {
+      setStatus(batchStatus, 'Введите хотя бы одно число', 'error');
+      return;
+    }
+    try {
+      const data = await api('/api/batch', {
+        text,
+        direction: direction(batchDir),
+        uppercase: $('opt-upper').checked,
+        prefix: $('opt-prefix').checked
+      });
+      if (!data.ok) {
+        setStatus(batchStatus, data.error, 'error');
+        return;
+      }
+      batchOutput.value = data.text;
+      if (!data.text) {
+        setStatus(batchStatus, 'Нет чисел для перевода — только пустые строки и комментарии', 'warn');
+        return;
+      }
+      const parts = ['переведено: ' + data.converted];
+      if (data.errors) parts.push('ошибок: ' + data.errors);
+      setStatus(batchStatus, parts.join(' · '), data.errors ? 'warn' : 'ok');
+      refreshHistory();
+    } catch (error) {
+      setStatus(batchStatus, 'Нет связи с сервером. Он ещё запущен?', 'error');
+    }
+  }
+
+  function downloadBatch() {
+    if (!batchOutput.value.trim()) {
+      setStatus(batchStatus, 'Сначала выполните пакетное преобразование', 'error');
+      return;
+    }
+    const blob = new Blob([batchOutput.value + '\n'], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'dec_hex_result.txt';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function refreshHistory() {
+    try {
+      const data = await api('/api/history');
+      const list = $('history-list');
+      list.replaceChildren();
+      $('history-empty').hidden = data.items.length > 0;
+      data.items.forEach((item) => {
+        const row = document.createElement('li');
+        row.textContent = item;
+        list.appendChild(row);
+      });
+    } catch (error) {
+      /* сервер недоступен — просто не обновляем список */
+    }
+  }
+
+  async function clearHistory() {
+    try {
+      await api('/api/history/clear', {});
+      refreshHistory();
+    } catch (error) {
+      setStatus(batchStatus, 'Нет связи с сервером', 'error');
+    }
+  }
+
+  function showTab(name) {
+    document.querySelectorAll('.tab').forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.tab === name);
+    });
+    document.querySelectorAll('.panel').forEach((panel) => {
+      panel.classList.toggle('active', panel.id === name);
+    });
+    if (name === 'single') singleInput.focus();
+    if (name === 'history') refreshHistory();
+  }
+
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => showTab(tab.dataset.tab));
+  });
+
+  wireSegmented(singleDir, (dir) => {
+    singleInput.placeholder = placeholders[dir];
+    convertSingle(false);
+  });
+
+  wireSegmented(batchDir, (dir) => {
+    batchInput.placeholder = placeholders[dir];
+  });
+
+  singleInput.addEventListener('input', () => convertSingle(false));
+  singleInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      convertSingle(true);
+    }
+  });
+  $('opt-upper').addEventListener('change', () => convertSingle(false));
+  $('opt-prefix').addEventListener('change', () => convertSingle(false));
+  $('btn-copy').addEventListener('click', copyResult);
+  $('btn-save').addEventListener('click', () => convertSingle(true));
+  $('btn-clear').addEventListener('click', clearSingle);
+
+  batchInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      convertBatch();
+    }
+  });
+  $('btn-convert-batch').addEventListener('click', convertBatch);
+  $('btn-download').addEventListener('click', downloadBatch);
+  $('btn-clear-history').addEventListener('click', clearHistory);
+
+  $('server-addr').textContent = location.host;
+  setInterval(() => { try { fetch('/api/heartbeat'); } catch(e) {} }, 3000);
+  refreshHistory();
+})();
+</script>
+</body>
+</html>
+"""
+
+
+# heartbeat: вкладка стучится каждые 3 сек; нет стука 15 сек — выключаемся
+_LAST_BEAT = [time.monotonic()]
+
+
+def _hide_console() -> None:
+    """На Windows прячет консольное окно — утилита живёт в браузере."""
+    if sys.platform.startswith("win"):
+        try:
+            ctypes.windll.user32.ShowWindow(ctypes.windll.kernel32.GetConsoleWindow(), 0)
+        except Exception:
+            pass
+
+
+# --------------------------------------------------------------------------- #
+#  HTTP-сервер
+# --------------------------------------------------------------------------- #
+class AppHandler(BaseHTTPRequestHandler):
+    server_version = "DecHexConvert/2.0"
+
+    # --- GET ------------------------------------------------------------- #
+    def do_GET(self) -> None:
+        path = urlparse(self.path).path
+        if path in ("/", "/index.html"):
+            self._send(HTTPStatus.OK, PAGE, "text/html")
+        elif path == "/api/history":
+            self._json({"items": HISTORY.snapshot()})
+        elif path == "/api/heartbeat":
+            _LAST_BEAT[0] = time.monotonic()
+            self._json({"ok": True})
+        elif path == "/favicon.ico":
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.end_headers()
+        else:
+            self._json({"ok": False, "error": "Не найдено"}, HTTPStatus.NOT_FOUND)
+
+    # --- POST ------------------------------------------------------------ #
+    def do_POST(self) -> None:
+        path = urlparse(self.path).path
+        if path == "/api/convert":
+            self._handle_convert()
+        elif path == "/api/batch":
+            self._handle_batch()
+        elif path == "/api/history/clear":
+            HISTORY.clear()
+            self._json({"ok": True, "items": []})
+        else:
+            self._json({"ok": False, "error": "Не найдено"}, HTTPStatus.NOT_FOUND)
+
+    def _handle_convert(self) -> None:
+        payload = self._read_json()
+        value = str(payload.get("value") or "").strip()
+        if not value:
+            self._json({"ok": False, "error": "Введите число"})
             return
         try:
-            if self.mode.get() == "DEC → HEX":
-                result = dec_to_hex(parse_dec(text), self.uppercase.get(), self.prefix.get())
-            else:
-                result = str(hex_to_dec(text))
-            self.single_result.config(text=result)
-            self.single_status.config(text="")
-            if save:
-                self.add_history(f"{text}  →  {result}")
+            result = convert_one(
+                value,
+                str(payload.get("direction") or "dec"),
+                uppercase=bool(payload.get("uppercase", True)),
+                prefix=bool(payload.get("prefix", False)),
+            )
         except ValueError as exc:
-            self.single_result.config(text="—")
-            self.single_status.config(text=str(exc))
-
-    def copy_result(self) -> None:
-        result = self.single_result.cget("text")
-        if result != "—":
-            self.clipboard_clear()
-            self.clipboard_append(result)
-            self.single_status.config(text="Скопировано в буфер обмена", foreground="#18794e")
-
-    def clear_single(self) -> None:
-        self.single_input.delete(0, "end")
-        self.single_result.config(text="—")
-        self.single_status.config(text="")
-        self.single_input.focus_set()
-
-    def convert_batch(self) -> None:
-        output: list[str] = []
-        for number, line in enumerate(self.batch_input.get("1.0", "end").splitlines(), 1):
-            source = line.split("#", 1)[0].strip()
-            if not source:
-                continue
-            try:
-                if self.batch_mode.get() == "DEC → HEX":
-                    result = dec_to_hex(parse_dec(source), self.uppercase.get(), self.prefix.get())
-                else:
-                    result = str(hex_to_dec(source))
-                output.append(result)
-                self.add_history(f"{source}  →  {result}")
-            except ValueError as exc:
-                output.append(f"ОШИБКА [строка {number}]: {exc}")
-        self._set_text(self.batch_output, "\n".join(output))
-
-    def save_batch(self) -> None:
-        content = self.batch_output.get("1.0", "end").strip()
-        if not content:
-            messagebox.showinfo("Нет данных", "Сначала выполните пакетное преобразование.")
+            self._json({"ok": False, "error": str(exc)})
             return
-        path = filedialog.asksaveasfilename(defaultextension=".txt", filetypes=[("Текстовый файл", "*.txt")])
-        if path:
-            Path(path).write_text(content + "\n", encoding="utf-8")
-            messagebox.showinfo("Сохранено", f"Результат сохранён:\n{path}")
+        if payload.get("save"):
+            HISTORY.add(f"{value}  →  {result}")
+        self._json({"ok": True, "result": result})
 
-    def add_history(self, entry: str) -> None:
-        stamped = f"{datetime.now():%H:%M:%S}   {entry}"
-        self.history.insert(0, stamped)
-        del self.history[200:]
-        self._set_text(self.history_text, "\n".join(self.history))
+    def _handle_batch(self) -> None:
+        payload = self._read_json()
+        text = str(payload.get("text") or "")
+        if not text.strip():
+            self._json({"ok": False, "error": "Введите хотя бы одно число"})
+            return
+        lines: list[str] = []
+        converted = 0
+        errors = 0
+        for entry in convert_batch(
+            text,
+            str(payload.get("direction") or "dec"),
+            uppercase=bool(payload.get("uppercase", True)),
+            prefix=bool(payload.get("prefix", False)),
+        ):
+            if entry["error"]:
+                errors += 1
+                lines.append(f"ОШИБКА [строка {entry['line']}]: {entry['error']}")
+            else:
+                converted += 1
+                lines.append(entry["result"])
+                HISTORY.add(f"{entry['source']}  →  {entry['result']}")
+        self._json({
+            "ok": True,
+            "text": "\n".join(lines),
+            "converted": converted,
+            "errors": errors,
+        })
 
-    def clear_history(self) -> None:
-        self.history.clear()
-        self._set_text(self.history_text, "")
+    # --- вспомогательное -------------------------------------------------- #
+    def _read_json(self) -> dict:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > 5_000_000:
+            return {}
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return {}
+        return data if isinstance(data, dict) else {}
 
-    @staticmethod
-    def _set_text(widget: tk.Text, content: str) -> None:
-        widget.config(state="normal")
-        widget.delete("1.0", "end")
-        widget.insert("1.0", content)
-        widget.config(state="disabled")
+    def _json(self, payload: dict, status: HTTPStatus = HTTPStatus.OK) -> None:
+        self._send(status, json.dumps(payload, ensure_ascii=False), "application/json")
+
+    def _send(self, status: HTTPStatus, body: str, content_type: str) -> None:
+        data = body.encode("utf-8")
+        self.send_response(int(status))
+        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except OSError:
+            pass  # браузер закрыл соединение — не страшно
+
+    def log_message(self, format: str, *args) -> None:
+        pass  # свой лог не нужен, чтобы не засорять консоль
+
+
+# --------------------------------------------------------------------------- #
+#  Запуск
+# --------------------------------------------------------------------------- #
+def serve(host: str, port: int, open_browser: bool) -> None:
+    _hide_console()
+    server = None
+    reason = None
+    for candidate in range(port, port + 25):
+        try:
+            server = ThreadingHTTPServer((host, candidate), AppHandler)
+        except OSError as exc:
+            reason = exc
+            continue
+        port = candidate
+        break
+    if server is None:
+        raise SystemExit(f"Не удалось занять порт {port}: {reason}")
+
+    display_host = "127.0.0.1" if host in ("0.0.0.0", "") else host
+    url = f"http://{display_host}:{port}/"
+    print("DEC ↔ HEX Converter — локальный сервер", flush=True)
+    print(f"  адрес:     {url}", flush=True)
+    print("  остановка: Ctrl+C", flush=True)
+
+    try:
+        if open_browser:
+            threading.Timer(0.4, webbrowser.open, args=(url,)).start()
+
+        def _watchdog() -> None:
+            while True:
+                time.sleep(3)
+                if time.monotonic() - _LAST_BEAT[0] > 15:
+                    os._exit(0)
+
+        threading.Thread(target=_watchdog, daemon=True).start()
+        server.serve_forever(poll_interval=0.25)
+    except KeyboardInterrupt:
+        print("\nСервер остановлен.", flush=True)
+    finally:
+        server.server_close()
+
+
+def _use_utf8_console() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Конвертер целых чисел DEC ↔ HEX")
-    parser.add_argument("value", nargs="?", help="Число для перевода")
-    parser.add_argument("--to-dec", action="store_true", help="Интерпретировать значение как HEX")
-    parser.add_argument("--prefix", action="store_true", help="Добавить 0x при переводе в HEX")
+    _use_utf8_console()
+    parser = argparse.ArgumentParser(
+        description="Конвертер целых чисел DEC ↔ HEX с веб-интерфейсом на localhost",
+    )
+    parser.add_argument("value", nargs="?", help="число для быстрого перевода в консоли")
+    parser.add_argument("--to-dec", action="store_true", help="интерпретировать значение как HEX")
+    parser.add_argument("--prefix", action="store_true", help="добавлять 0x при переводе в HEX")
+    parser.add_argument("--host", default=HOST,
+                        help=f"адрес прослушивания (по умолчанию {HOST})")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT,
+                        help=f"порт (по умолчанию {DEFAULT_PORT})")
+    parser.add_argument("--no-browser", action="store_true", help="не открывать браузер автоматически")
     args = parser.parse_args()
+
     if args.value is not None:
         try:
-            print(hex_to_dec(args.value) if args.to_dec else dec_to_hex(parse_dec(args.value), prefix=args.prefix))
+            print(convert_one(args.value, "hex" if args.to_dec else "dec",
+                              prefix=args.prefix))
         except ValueError as exc:
             parser.error(str(exc))
-    else:
-        ConverterApp().mainloop()
+        return
+
+    serve(args.host, args.port, not args.no_browser)
 
 
 if __name__ == "__main__":
