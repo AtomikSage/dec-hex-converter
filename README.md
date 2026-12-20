@@ -2,6 +2,8 @@
 
 A small local Python program for converting integers between decimal (DEC) and hexadecimal (HEX) number systems.
 
+Two implementations in one repo: **Python** (`python/`) and **Rust** single-exe (`rust/` - prebuilt `.exe` in [Releases](https://github.com/AtomikSage/dec-hex-converter/releases)).
+
 ## Features
 
 - DEC → HEX and HEX → DEC conversion;
@@ -15,70 +17,28 @@ A small local Python program for converting integers between decimal (DEC) and h
 - graphical interface and command-line mode;
 - works completely locally, no third-party libraries.
 
-## Requirements
+## Run - Python (`python/`)
 
-- Windows 10/11;
-- Python 3.10 or newer with the Tkinter component (included in the standard Python installer).
+Requires Python 3.10+. Double-click the `.py` file (or `Запуск.bat`) - the web UI opens at http://localhost:5001
 
-## Running the GUI
+## Run - Rust (`rust/`)
 
-Double-click `dec_hex_converter.py` or run:
+Download the `.exe` from [Releases](https://github.com/AtomikSage/dec-hex-converter/releases) and run it - the web UI opens at http://localhost:5005 (no console window, auto-shutdown when the tab is closed).
 
-```powershell
-py dec_hex_converter.py
-```
-
-## Examples
-
-| Input | Direction | Result |
-|---|---|---|
-| `255` | DEC → HEX | `FF` |
-| `255` + prefix | DEC → HEX | `0xFF` |
-| `-42` | DEC → HEX | `-2A` |
-| `FF` | HEX → DEC | `255` |
-| `0xFF` | HEX → DEC | `255` |
-| `-2A` | HEX → DEC | `-42` |
-
-Spaces and `_` characters inside numbers are ignored.
-
-## Batch conversion
-
-Open the **"Batch conversion"** tab, choose the direction and paste one number per line:
-
-```text
-10
-255
-4096
--42
-```
-
-Text after `#` is treated as a comment and skipped. An error in one line does not stop the processing of the others.
-
-## Command line
-
-DEC → HEX:
+Build from source:
 
 ```powershell
-py dec_hex_converter.py 255
-py dec_hex_converter.py 255 --prefix
+cd rust
+cargo build --release --target x86_64-pc-windows-gnu
 ```
-
-HEX → DEC:
-
-```powershell
-py dec_hex_converter.py FF --to-dec
-py dec_hex_converter.py 0xFF --to-dec
-```
-
-## Limitations
-
-The program works with **integers**. Fractional values and automatic two's complement conversion are not supported: a negative number is written with a minus sign.
 
 ---
 
 # DEC ↔ HEX Converter
 
 Небольшая локальная программа на Python для перевода целых чисел между десятичной (DEC) и шестнадцатеричной (HEX) системами счисления.
+
+Две реализации в одном репо: **Python** (`python/`) и **Rust** — один `.exe` (`rust/`, готовый файл в [Releases](https://github.com/AtomikSage/dec-hex-converter/releases)).
 
 ## Возможности
 
@@ -93,61 +53,17 @@ The program works with **integers**. Fractional values and automatic two's compl
 - графический интерфейс и режим командной строки;
 - работа полностью локально, без сторонних библиотек.
 
-## Требования
+## Запуск — Python (`python/`)
 
-- Windows 10/11;
-- Python 3.10 или новее с компонентом Tkinter (в обычном установщике Python он включён).
+Требуется Python 3.10+. Дважды кликните по `.py`-файлу (или `Запуск.bat`) — веб-интерфейс откроется на http://localhost:5001
 
-## Запуск графического интерфейса
+## Запуск — Rust (`rust/`)
 
-Дважды щёлкните по `dec_hex_converter.py` или выполните:
+Скачайте `.exe` из [Releases](https://github.com/AtomikSage/dec-hex-converter/releases) и запустите — веб-интерфейс откроется на http://localhost:5005 (без консольного окна, авто-выключение при закрытии вкладки).
 
-```powershell
-py dec_hex_converter.py
-```
-
-## Примеры
-
-| Ввод | Направление | Результат |
-|---|---|---|
-| `255` | DEC → HEX | `FF` |
-| `255` + префикс | DEC → HEX | `0xFF` |
-| `-42` | DEC → HEX | `-2A` |
-| `FF` | HEX → DEC | `255` |
-| `0xFF` | HEX → DEC | `255` |
-| `-2A` | HEX → DEC | `-42` |
-
-Пробелы и символы `_` внутри чисел игнорируются.
-
-## Пакетный перевод
-
-Откройте вкладку **«Пакетный перевод»**, выберите направление и вставьте по одному числу в строку:
-
-```text
-10
-255
-4096
--42
-```
-
-Текст после `#` считается комментарием и пропускается. Ошибка в одной строке не останавливает обработку остальных.
-
-## Командная строка
-
-DEC → HEX:
+Сборка из исходников:
 
 ```powershell
-py dec_hex_converter.py 255
-py dec_hex_converter.py 255 --prefix
+cd rust
+cargo build --release --target x86_64-pc-windows-gnu
 ```
-
-HEX → DEC:
-
-```powershell
-py dec_hex_converter.py FF --to-dec
-py dec_hex_converter.py 0xFF --to-dec
-```
-
-## Ограничения
-
-Программа работает с **целыми числами**. Дробные значения и автоматический перевод дополнительного кода (two's complement) не поддерживаются: отрицательное число записывается со знаком минус.

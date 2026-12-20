@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DEC ↔ HEX Converter</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --card: rgba(16, 24, 41, 0.88);
+    --line: #22304e;
+    --text: #e9eefb;
+    --muted: #8fa1c2;
+    --accent: #38bdf8;
+    --accent-2: #818cf8;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --err: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    padding: 32px 16px;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--text);
+    background:
+      radial-gradient(900px 520px at 12% -10%, rgba(56, 189, 248, 0.18), transparent 62%),
+      radial-gradient(760px 460px at 92% 0%, rgba(129, 140, 248, 0.16), transparent 62%),
+      var(--bg);
+  }
+  .mono { font-family: Consolas, "Cascadia Mono", "SF Mono", monospace; }
+  .app {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 28px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+  }
+  .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  h1 {
+    margin: 0;
+    font-size: 28px;
+    letter-spacing: 0.5px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .head h1 span { opacity: 0.7; }
+  .sub { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 7px 12px; border-radius: 999px;
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    background: rgba(52, 211, 153, 0.08);
+    color: var(--ok); font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .badge i {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--ok); box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.15);
+  }
+  .tabs { display: flex; gap: 8px; margin: 22px 0 18px; flex-wrap: wrap; }
+  .tab {
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--muted);
+    padding: 9px 16px;
+    border-radius: 999px;
+    font: inherit; font-size: 14px;
+    cursor: pointer;
+    transition: 0.15s ease;
+  }
+  .tab:hover { color: var(--text); border-color: #2f4066; }
+  .tab.active {
+    color: #06131f;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    border-color: transparent; font-weight: 600;
+  }
+  .panel { display: none; animation: rise 0.18s ease; }
+  .panel.active { display: block; }
+  @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .segmented {
+    display: inline-flex; padding: 4px; gap: 4px;
+    border: 1px solid var(--line); border-radius: 12px;
+    background: rgba(7, 11, 20, 0.6); margin-bottom: 18px;
+  }
+  .seg {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 8px 16px; border-radius: 9px;
+    font: inherit; font-size: 13px; cursor: pointer; transition: 0.15s ease;
+  }
+  .seg:hover { color: var(--text); }
+  .seg.active {
+    background: #1d2b48; color: var(--text); font-weight: 600;
+    box-shadow: inset 0 0 0 1px #31436b;
+  }
+  .field-label, .pane-label {
+    display: block; color: var(--muted); font-size: 12px;
+    text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px;
+  }
+  .input, textarea {
+    width: 100%;
+    padding: 14px 16px;
+    color: var(--text);
+    background: rgba(7, 11, 20, 0.72);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    font-size: 15px;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .input:focus, textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15);
+  }
+  .input.big { font-size: 22px; padding: 16px 18px; letter-spacing: 0.04em; }
+  textarea { resize: vertical; min-height: 220px; line-height: 1.55; }
+  .options { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; margin: 14px 0 18px; }
+  .check {
+    display: inline-flex; align-items: center; gap: 8px;
+    color: var(--muted); font-size: 14px; cursor: pointer; user-select: none;
+  }
+  .check input { width: 16px; height: 16px; accent-color: var(--accent); }
+  .hint { color: #62759a; font-size: 12px; }
+  .result-box {
+    border: 1px solid var(--line); border-radius: 14px;
+    padding: 16px 18px; background: rgba(7, 11, 20, 0.55);
+  }
+  .result-label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
+  .result {
+    margin-top: 6px;
+    font-size: clamp(26px, 6vw, 40px);
+    font-weight: 700;
+    color: var(--accent);
+    word-break: break-all;
+    min-height: 1.2em;
+    transition: color 0.15s ease;
+  }
+  .result.empty { color: #3c4b6c; }
+  .status { min-height: 22px; margin: 10px 0 4px; font-size: 13px; }
+  .status.ok { color: var(--ok); }
+  .status.warn { color: var(--warn); }
+  .status.error { color: var(--err); }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  .btn {
+    border: 1px solid var(--line);
+    background: #17233c;
+    color: var(--text);
+    padding: 11px 18px;
+    border-radius: 11px;
+    font: inherit; font-size: 14px;
+    cursor: pointer;
+    transition: 0.15s ease;
+  }
+  .btn:hover { border-color: #36486f; transform: translateY(-1px); }
+  .btn:active { transform: none; }
+  .btn.primary {
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    color: #06131f; border-color: transparent; font-weight: 700;
+  }
+  .btn.ghost { background: transparent; color: var(--muted); }
+  .note { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+  .note code {
+    background: rgba(56, 189, 248, 0.12); color: var(--accent);
+    padding: 2px 6px; border-radius: 6px; font-size: 12px;
+  }
+  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .pane { display: flex; flex-direction: column; }
+  #history-empty { color: #62759a; font-size: 14px; }
+  .history {
+    list-style: none; margin: 0 0 6px; padding: 0;
+    max-height: 380px; overflow: auto;
+    border: 1px solid var(--line); border-radius: 12px;
+  }
+  .history:empty { display: none; }
+  .history li {
+    padding: 10px 14px; font-size: 13px;
+    border-bottom: 1px solid rgba(34, 48, 78, 0.65);
+    color: #c8d5ed;
+  }
+  .history li:last-child { border-bottom: 0; }
+  .history li:nth-child(odd) { background: rgba(7, 11, 20, 0.35); }
+  .foot {
+    margin-top: 22px; padding-top: 14px;
+    border-top: 1px solid var(--line);
+    color: #5f7296; font-size: 12px;
+  }
+  @media (max-width: 640px) {
+    .app { padding: 20px; border-radius: 16px; }
+    .panes { grid-template-columns: 1fr; }
+    .head { flex-direction: column; }
+    h1 { font-size: 24px; }
+  }
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="head">
+    <div>
+      <h1>DEC <span>↔</span> HEX</h1>
+      <p class="sub">Перевод целых чисел · <span id="server-addr" class="mono"></span></p>
+    </div>
+    <span class="badge"><i></i> localhost</span>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="single" type="button">Одно число</button>
+    <button class="tab" data-tab="batch" type="button">Пакетный перевод</button>
+    <button class="tab" data-tab="history" type="button">История</button>
+  </nav>
+
+  <section class="panel active" id="single">
+    <div class="segmented" id="single-direction">
+      <button type="button" class="seg active" data-dir="dec">DEC → HEX</button>
+      <button type="button" class="seg" data-dir="hex">HEX → DEC</button>
+    </div>
+    <label class="field-label" for="single-input">Введите число</label>
+    <input id="single-input" class="mono input big" autocomplete="off" spellcheck="false"
+           placeholder="Например: 255 или -42">
+    <div class="options">
+      <label class="check"><input type="checkbox" id="opt-upper" checked><span>A–F заглавные</span></label>
+      <label class="check"><input type="checkbox" id="opt-prefix"><span>Префикс 0x</span></label>
+      <span class="hint">Enter — сохранить в историю</span>
+    </div>
+    <div class="result-box">
+      <span class="result-label">Результат</span>
+      <div id="single-result" class="result mono empty">—</div>
+    </div>
+    <div id="single-status" class="status"></div>
+    <div class="actions">
+      <button type="button" class="btn primary" id="btn-copy">Копировать</button>
+      <button type="button" class="btn" id="btn-save">В историю</button>
+      <button type="button" class="btn ghost" id="btn-clear">Очистить</button>
+    </div>
+  </section>
+
+  <section class="panel" id="batch">
+    <p class="note">По одному числу в строке. Всё после <code>#</code> — комментарий.
+      <span class="hint">Ctrl+Enter — преобразовать</span></p>
+    <div class="segmented" id="batch-direction">
+      <button type="button" class="seg active" data-dir="dec">DEC → HEX</button>
+      <button type="button" class="seg" data-dir="hex">HEX → DEC</button>
+    </div>
+    <div class="panes">
+      <div class="pane">
+        <span class="pane-label">Вход</span>
+        <textarea id="batch-input" class="mono" spellcheck="false"
+                  placeholder="255&#10;-42&#10;0x1F  # комментарий&#10;FF"></textarea>
+      </div>
+      <div class="pane">
+        <span class="pane-label">Результат</span>
+        <textarea id="batch-output" class="mono" readonly
+                  placeholder="Здесь появится результат"></textarea>
+      </div>
+    </div>
+    <div id="batch-status" class="status"></div>
+    <div class="actions">
+      <button type="button" class="btn primary" id="btn-convert-batch">Преобразовать</button>
+      <button type="button" class="btn" id="btn-download">Скачать .txt</button>
+    </div>
+  </section>
+
+  <section class="panel" id="history">
+    <p class="note">Хранится в памяти сервера: последние 200 записей, сбрасывается при остановке.</p>
+    <p id="history-empty">Пока пусто — переведите число и нажмите «В историю».</p>
+    <ul id="history-list" class="history mono"></ul>
+    <div class="actions">
+      <button type="button" class="btn ghost" id="btn-clear-history">Очистить историю</button>
+    </div>
+  </section>
+
+  <footer class="foot">Только стандартная библиотека Python · сервер слушает 127.0.0.1</footer>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+
+  const singleDir = $('single-direction');
+  const singleInput = $('single-input');
+  const singleStatus = $('single-status');
+  const batchDir = $('batch-direction');
+  const batchInput = $('batch-input');
+  const batchOutput = $('batch-output');
+  const batchStatus = $('batch-status');
+
+  const placeholders = {
+    dec: 'Например: 255 или -42',
+    hex: 'Например: FF, 0xFF или -2A'
+  };
+
+  let singleToken = 0;
+
+  async function api(path, payload) {
+    const options = payload === undefined ? {} : {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    };
+    const response = await fetch(path, options);
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    return response.json();
+  }
+
+  function setStatus(element, text, kind) {
+    element.textContent = text || '';
+    element.className = 'status' + (text ? ' ' + (kind || 'error') : '');
+  }
+
+  function setResult(text) {
+    const element = $('single-result');
+    element.textContent = text;
+    element.classList.toggle('empty', text === '—');
+  }
+
+  function direction(group) {
+    const active = group.querySelector('.seg.active');
+    return active ? active.dataset.dir : 'dec';
+  }
+
+  function wireSegmented(group, onChange) {
+    group.addEventListener('click', (event) => {
+      const button = event.target.closest('.seg');
+      if (!button || button.classList.contains('active')) return;
+      group.querySelectorAll('.seg').forEach((item) => {
+        item.classList.toggle('active', item === button);
+      });
+      onChange(button.dataset.dir);
+    });
+  }
+
+  async function convertSingle(save) {
+    const value = singleInput.value.trim();
+    const token = ++singleToken;
+    if (!value) {
+      setResult('—');
+      setStatus(singleStatus, '');
+      return;
+    }
+    try {
+      const data = await api('/api/convert', {
+        value,
+        direction: direction(singleDir),
+        uppercase: $('opt-upper').checked,
+        prefix: $('opt-prefix').checked,
+        save: Boolean(save)
+      });
+      if (token !== singleToken) return;
+      if (!data.ok) {
+        setResult('—');
+        setStatus(singleStatus, data.error, 'error');
+        return;
+      }
+      setResult(data.result);
+      setStatus(singleStatus, save ? 'Сохранено в историю' : '', save ? 'ok' : '');
+      if (save) refreshHistory();
+    } catch (error) {
+      if (token !== singleToken) return;
+      setStatus(singleStatus, 'Нет связи с сервером. Он ещё запущен?', 'error');
+    }
+  }
+
+  async function copyResult() {
+    const text = $('single-result').textContent;
+    if (!text || text === '—') return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (error) {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+    }
+    setStatus(singleStatus, 'Скопировано в буфер обмена', 'ok');
+  }
+
+  function clearSingle() {
+    singleInput.value = '';
+    setResult('—');
+    setStatus(singleStatus, '');
+    singleInput.focus();
+  }
+
+  async function convertBatch() {
+    const text = batchInput.value;
+    if (!text.trim()) {
+      setStatus(batchStatus, 'Введите хотя бы одно число', 'error');
+      return;
+    }
+    try {
+      const data = await api('/api/batch', {
+        text,
+        direction: direction(batchDir),
+        uppercase: $('opt-upper').checked,
+        prefix: $('opt-prefix').checked
+      });
+      if (!data.ok) {
+        setStatus(batchStatus, data.error, 'error');
+        return;
+      }
+      batchOutput.value = data.text;
+      if (!data.text) {
+        setStatus(batchStatus, 'Нет чисел для перевода — только пустые строки и комментарии', 'warn');
+        return;
+      }
+      const parts = ['переведено: ' + data.converted];
+      if (data.errors) parts.push('ошибок: ' + data.errors);
+      setStatus(batchStatus, parts.join(' · '), data.errors ? 'warn' : 'ok');
+      refreshHistory();
+    } catch (error) {
+      setStatus(batchStatus, 'Нет связи с сервером. Он ещё запущен?', 'error');
+    }
+  }
+
+  function downloadBatch() {
+    if (!batchOutput.value.trim()) {
+      setStatus(batchStatus, 'Сначала выполните пакетное преобразование', 'error');
+      return;
+    }
+    const blob = new Blob([batchOutput.value + '\n'], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'dec_hex_result.txt';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function refreshHistory() {
+    try {
+      const data = await api('/api/history');
+      const list = $('history-list');
+      list.replaceChildren();
+      $('history-empty').hidden = data.items.length > 0;
+      data.items.forEach((item) => {
+        const row = document.createElement('li');
+        row.textContent = item;
+        list.appendChild(row);
+      });
+    } catch (error) {
+      /* сервер недоступен — просто не обновляем список */
+    }
+  }
+
+  async function clearHistory() {
+    try {
+      await api('/api/history/clear', {});
+      refreshHistory();
+    } catch (error) {
+      setStatus(batchStatus, 'Нет связи с сервером', 'error');
+    }
+  }
+
+  function showTab(name) {
+    document.querySelectorAll('.tab').forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.tab === name);
+    });
+    document.querySelectorAll('.panel').forEach((panel) => {
+      panel.classList.toggle('active', panel.id === name);
+    });
+    if (name === 'single') singleInput.focus();
+    if (name === 'history') refreshHistory();
+  }
+
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => showTab(tab.dataset.tab));
+  });
+
+  wireSegmented(singleDir, (dir) => {
+    singleInput.placeholder = placeholders[dir];
+    convertSingle(false);
+  });
+
+  wireSegmented(batchDir, (dir) => {
+    batchInput.placeholder = placeholders[dir];
+  });
+
+  singleInput.addEventListener('input', () => convertSingle(false));
+  singleInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      convertSingle(true);
+    }
+  });
+  $('opt-upper').addEventListener('change', () => convertSingle(false));
+  $('opt-prefix').addEventListener('change', () => convertSingle(false));
+  $('btn-copy').addEventListener('click', copyResult);
+  $('btn-save').addEventListener('click', () => convertSingle(true));
+  $('btn-clear').addEventListener('click', clearSingle);
+
+  batchInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      convertBatch();
+    }
+  });
+  $('btn-convert-batch').addEventListener('click', convertBatch);
+  $('btn-download').addEventListener('click', downloadBatch);
+  $('btn-clear-history').addEventListener('click', clearHistory);
+
+  $('server-addr').textContent = location.host;
+  setInterval(() => { try { fetch('/api/heartbeat'); } catch(e) {} }, 3000);
+  refreshHistory();
+})();
+</script>
+</body>
+</html>
