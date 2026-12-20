@@ -1,5 +1,83 @@
 # DEC ↔ HEX Converter
 
+A small local Python program for converting integers between decimal (DEC) and hexadecimal (HEX) number systems.
+
+## Features
+
+- DEC → HEX and HEX → DEC conversion;
+- positive and negative integers of any length supported by Python;
+- optional `0x` prefix;
+- choice of lowercase or uppercase HEX letters;
+- instant result as you type;
+- batch conversion of a list of numbers;
+- saving the result to TXT;
+- history of the last 200 conversions;
+- graphical interface and command-line mode;
+- works completely locally, no third-party libraries.
+
+## Requirements
+
+- Windows 10/11;
+- Python 3.10 or newer with the Tkinter component (included in the standard Python installer).
+
+## Running the GUI
+
+Double-click `dec_hex_converter.py` or run:
+
+```powershell
+py dec_hex_converter.py
+```
+
+## Examples
+
+| Input | Direction | Result |
+|---|---|---|
+| `255` | DEC → HEX | `FF` |
+| `255` + prefix | DEC → HEX | `0xFF` |
+| `-42` | DEC → HEX | `-2A` |
+| `FF` | HEX → DEC | `255` |
+| `0xFF` | HEX → DEC | `255` |
+| `-2A` | HEX → DEC | `-42` |
+
+Spaces and `_` characters inside numbers are ignored.
+
+## Batch conversion
+
+Open the **"Batch conversion"** tab, choose the direction and paste one number per line:
+
+```text
+10
+255
+4096
+-42
+```
+
+Text after `#` is treated as a comment and skipped. An error in one line does not stop the processing of the others.
+
+## Command line
+
+DEC → HEX:
+
+```powershell
+py dec_hex_converter.py 255
+py dec_hex_converter.py 255 --prefix
+```
+
+HEX → DEC:
+
+```powershell
+py dec_hex_converter.py FF --to-dec
+py dec_hex_converter.py 0xFF --to-dec
+```
+
+## Limitations
+
+The program works with **integers**. Fractional values and automatic two's complement conversion are not supported: a negative number is written with a minus sign.
+
+---
+
+# DEC ↔ HEX Converter
+
 Небольшая локальная программа на Python для перевода целых чисел между десятичной (DEC) и шестнадцатеричной (HEX) системами счисления.
 
 ## Возможности
